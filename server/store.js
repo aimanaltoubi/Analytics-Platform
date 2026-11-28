@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { assert } from './errors.js';
-import { defaults, object, validId, validateJSON } from './validation.js';
+import { defaults, object, validId, validateInvestigationEvent, validateJSON } from './validation.js';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const operators = new Set(['$eq', '$ne', '$in', '$nin', '$gt', '$gte', '$lt', '$lte', '$exists', '$contains', '$all']);
@@ -161,6 +161,7 @@ export class Store {
   validateRecord(name, data) {
     object(data);
     validateJSON(data, this.schema(name));
+    if (name === 'InvestigationEvent') validateInvestigationEvent(data);
     assert(validId(data.id), 422, 'Invalid record ID');
     assert(typeof data.created_by === 'string', 422, 'Invalid created_by');
     for (const field of ['created_date', 'updated_date']) assert(typeof data[field] === 'string' && Number.isFinite(Date.parse(data[field])), 422, `Invalid ${field}`);
@@ -194,6 +195,10 @@ export class Store {
 
   delete(name, id) {
     assert(this.get(name, id), 404, 'Record not found');
+    if (['Entity', 'Document', 'Workspace'].includes(name)) {
+      const field = name === 'Entity' ? 'entity_ids' : name === 'Document' ? 'document_id' : 'workspace_id';
+      assert(!this.list('InvestigationEvent', { [field]: id }, '-created_date', 1).length, 409, 'Remove associated investigation events first');
+    }
     this.db.prepare('DELETE FROM records WHERE entity = ? AND id = ?').run(name, id);
     return { id, deleted: true };
   }

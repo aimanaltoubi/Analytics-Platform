@@ -15,6 +15,7 @@ import { matchesEntityQuery } from '@/lib/entitySearch';
 import InvestigationReport from '@/components/InvestigationReport';
 import InvestigationBlackboard from '@/components/InvestigationBlackboard';
 import WorkspaceDataHealth from '@/components/WorkspaceDataHealth';
+import WorkspaceEvents from '@/components/WorkspaceEvents';
 
 const TYPE_LABELS = { person: 'فرد', company: 'شركة', organization: 'منظمة', phone: 'هاتف', email: 'بريد', location: 'موقع', account: 'حساب', date: 'تاريخ', event: 'حدث', other: 'أخرى' };
 
@@ -29,6 +30,7 @@ export default function WorkspaceDetail() {
   const [search, setSearch] = useState('');
   const [showPicker, setShowPicker] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [focusId, setFocusId] = useState(/** @type {string | null} */ (null));
   const { toast } = useToast();
 
   const loadAll = async () => {
@@ -57,7 +59,7 @@ export default function WorkspaceDetail() {
     }
   };
 
-  useEffect(() => { loadAll(); }, [id]);
+  useEffect(() => { setFocusId(null); loadAll(); }, [id]);
 
   /** @param {string} entityId */
   const addEntity = async (entityId) => {
@@ -75,6 +77,7 @@ export default function WorkspaceDetail() {
     await localClient.entities.Workspace.update(id, { entity_ids: updated });
     setWorkspace({ ...workspace, entity_ids: updated });
     setEntities((prev) => prev.filter((e) => e.id !== entityId));
+    setFocusId((current) => current === entityId ? null : current);
   };
 
   /** @param {any} manualGraph */
@@ -161,6 +164,15 @@ export default function WorkspaceDetail() {
         </div>
       </div>
 
+      <label className="block rounded-xl border border-border bg-card p-3 text-sm">
+        تركيز التحقيق
+        <select value={focusId || ''} onChange={(event) => setFocusId(event.target.value || null)} className="mx-2 rounded-md border border-input bg-background p-2">
+          <option value="">كل الكيانات</option>
+          {entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name} ({TYPE_LABELS[entity.type] || entity.type})</option>)}
+        </select>
+        <span className="text-xs text-muted-foreground">يبرز الكيان في شبكة المستندات ويصفي الأحداث والجدول الزمني. الرسم الحر وتحقيقات اللوحة لا تُصفّى تلقائياً.</span>
+      </label>
+
       {/* التبويبات */}
       <Tabs defaultValue="network" className="w-full">
         <TabsList className="w-full justify-start flex-wrap h-auto">
@@ -184,11 +196,15 @@ export default function WorkspaceDetail() {
             onAddToWorkspace={addEntity}
             onSaveManualGraph={saveManualGraph}
             onEntityUpdated={loadAll}
+            focusId={focusId}
+            onFocusChange={setFocusId}
           />
         </TabsContent>
 
         <TabsContent value="timeline" className="mt-4">
-          <WorkspaceTimelineExplorer entities={entities} allEntities={allEntities} connections={connections} documents={documents} />
+          <WorkspaceEvents workspace={workspace} entities={entities} documents={documents} focusId={focusId} />
+          <p className="mt-4 text-xs text-muted-foreground">المستكشف التالي استدلالي: قد يستخدم تاريخ إدخال المستند ويصنف الروابط تقريبياً، وليس سجلاً مؤكداً للأحداث.</p>
+          <WorkspaceTimelineExplorer entities={entities} allEntities={allEntities} connections={connections} documents={documents} focusId={focusId} />
         </TabsContent>
 
         <TabsContent value="health" className="mt-4">
@@ -202,7 +218,7 @@ export default function WorkspaceDetail() {
         </TabsContent>
 
         <TabsContent value="blackboard" className="mt-4">
-          <InvestigationBlackboard workspace={workspace} />
+          <InvestigationBlackboard workspace={workspace} focusId={focusId} />
         </TabsContent>
 
         <TabsContent value="data" className="mt-4 space-y-6">

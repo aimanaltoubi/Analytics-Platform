@@ -53,12 +53,14 @@ function relColor(type) {
   return `hsl(${h} 55% 55%)`;
 }
 
-export default function NetworkGraph({ entities = [], connections = [], height = 560, onEntityUpdated }) {
+export default function NetworkGraph({ entities = [], connections = [], height = 560, onEntityUpdated, focusId, onFocusChange }) {
   const navigate = useNavigate();
   const { toast } = useToast();
   const svgRef = useRef(null);
   const [nodes, setNodes] = useState([]);
-  const [selected, setSelected] = useState(null);
+  const [localSelected, setLocalSelected] = useState(null);
+  const selected = onFocusChange ? focusId : localSelected;
+  const setSelected = (id) => onFocusChange ? onFocusChange(id) : setLocalSelected(id);
   const [hover, setHover] = useState(null);
   const [dragId, setDragId] = useState(null);
   const [selectedEdge, setSelectedEdge] = useState(null);

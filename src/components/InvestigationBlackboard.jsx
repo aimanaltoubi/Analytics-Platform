@@ -18,8 +18,8 @@ const claimTypes = { hypothesis: 'فرضية', observation: 'ملاحظة', clai
 /** @type {Record<string, string>} */
 const confidences = { tentative: 'مؤقت', evidence_backed: 'مدعوم بالدليل', review_required: 'يحتاج مراجعة' };
 
-/** @param {{ workspace: any }} props */
-export default function InvestigationBlackboard({ workspace }) {
+/** @param {{ workspace: any, focusId?: string | null }} props */
+export default function InvestigationBlackboard({ workspace, focusId }) {
   const [entities, setEntities] = useState(/** @type {any[]} */ ([]));
   const [documents, setDocuments] = useState(/** @type {any[]} */ ([]));
   const [entityIds, setEntityIds] = useState(/** @type {string[]} */ ([]));
@@ -113,6 +113,7 @@ export default function InvestigationBlackboard({ workspace }) {
         <div className="grid gap-4 md:grid-cols-2">
           <fieldset className="max-h-48 space-y-1 overflow-auto rounded-md border border-border p-3">
             <legend className="text-sm font-medium">الكيانات ({entityIds.length}/10)</legend>
+            {focusId && entities.some((entity) => entity.id === focusId) && <button type="button" disabled={entityIds.includes(focusId) || entityIds.length >= 10} onClick={() => setEntityIds((current) => [...current, focusId])} className="rounded border border-border px-2 py-1 text-xs disabled:opacity-50">إضافة كيان التركيز</button>}
             {entities.map((entity) => <label key={entity.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={entityIds.includes(entity.id)} onChange={() => toggle(entity.id, setEntityIds)} /> {entity.name} ({entity.type})</label>)}
             {!entities.length && <p className="text-sm text-muted-foreground">أضف كيانات إلى مساحة العمل.</p>}
           </fieldset>

@@ -1,4 +1,6 @@
 import { assert } from './errors.js';
+import { citationMatches } from './functions/askEvidence/entry.js';
+import { validateInvestigationEvent } from './validation.js';
 
 const requestClients = new WeakMap();
 
@@ -13,6 +15,19 @@ export function bindRequest(request, client) {
 }
 
 export function createLocalClient({ store, user, integrations, invoke }) {
+  const validateEvent = (event) => {
+    validateInvestigationEvent(event);
+    const workspace = store.get('Workspace', event.workspace_id);
+    assert(workspace, 422, 'Event workspace not found');
+    assert(event.entity_ids.every((id) => (workspace.entity_ids || []).includes(id) && store.get('Entity', id)), 422, 'Event entities must exist in the workspace');
+    const document = store.get('Document', event.document_id);
+    assert(document && (workspace.document_ids || []).includes(event.document_id) && document.status === 'processed', 422, 'Event document must be processed and in the workspace');
+    assert(Number.isInteger(event.page) && event.page >= 0, 422, 'Invalid event source page');
+    const pages = document.pages || [];
+    assert(pages.length ? event.page >= 1 && event.page <= pages.length : event.page === 0, 422, 'Invalid event source page');
+    const source = pages.length ? pages[event.page - 1] : document.raw_text || '';
+    assert(typeof event.quote === 'string' && citationMatches(source, event.quote), 422, 'Event quote must match the selected source');
+  };
   const entities = Object.fromEntries(Object.keys(store.schemas).map((name) => {
     const check = (write = false) => {
       assert(user, 401, 'Authentication required');
@@ -29,6 +44,11 @@ export function createLocalClient({ store, user, integrations, invoke }) {
       if (name === 'User') {
         assert(!Object.keys(data.$set || data).some((field) => !['full_name'].includes(field)), 403, 'User credentials and roles can only be managed through auth');
       }
+      if (name === 'InvestigationEvent') {
+        const current = store.get(name, id);
+        assert(current, 404, 'Event not found');
+        validateEvent({ ...current, ...(data.$set || data) });
+      }
       return store.update(name, id, data);
     };
     const get = (id) => {
@@ -39,6 +59,7 @@ export function createLocalClient({ store, user, integrations, invoke }) {
     const create = (data) => {
       check(true);
       assert(name !== 'User', 403, 'Use auth/register to create users');
+      if (name === 'InvestigationEvent') validateEvent(data);
       return store.create(name, data, user);
     };
     const remove = (id) => {

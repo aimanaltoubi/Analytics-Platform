@@ -109,6 +109,18 @@ export async function runInvestigation(store, integrations, id, signal) {
 
   const selected = new Set(board.entity_ids);
   const docs = new Set(board.document_ids);
+  const eventCandidates = store.list('InvestigationEvent', { workspace_id: board.workspace_id, document_id: { $in: board.document_ids } }, '-occurred_on', 10000);
+  const recordedEvents = eventCandidates.filter((event) => event.entity_ids.every((entityId) => selected.has(entityId)));
+  const eventFindings = recordedEvents.slice(0, 10).map((event) => {
+    const doc = documents.find((item) => item.id === event.document_id);
+    const page = event.page ? doc.pages?.[event.page - 1] : doc.raw_text;
+    const matches = typeof page === 'string' && citationMatches(page, event.quote);
+    const source = matches ? {
+      id: randomUUID(), document_id: doc.id, title: doc.title, page: event.page || null, text: event.quote
+    } : null;
+    return finding('evidence', 'event', `حدث سجله محلل بتاريخ ${event.occurred_on}: ${event.title}. التاريخ والوصف يحتاجان إلى مراجعة.${matches ? '' : ' لم يعد الاقتباس مطابقاً للمصدر الحالي.'}`, source);
+  });
+  addFindings(store, id, 'relationships', eventFindings);
   const connections = store.list('Connection', { document_id: { $in: board.document_ids } }, '-created_date', 10000)
     .filter((connection) => selected.has(connection.source_entity_id) && selected.has(connection.target_entity_id) && docs.has(connection.document_id));
   const relationshipFindings = connections.slice(0, 20).map((connection) => {
@@ -149,7 +161,7 @@ export async function runInvestigation(store, integrations, id, signal) {
   const warnings = [];
   if (!sources.length) warnings.push(finding('review', 'gap', 'لم يُعثر على نص يذكر كيانين مختارين معاً؛ قد توجد أدلة أخرى لم يسترجعها البحث.'));
   warnings.push(finding('review', 'gap', 'الاقتباس المطابق لا يثبت معنى العلاقة أو صحتها. راجع السياق والتناقضات يدوياً.'));
-  if (truncated || sources.length === 8 || connections.length > 20) warnings.push(finding('review', 'gap', 'بلغت النتائج الحد الأقصى؛ قد لا تشمل اللوحة جميع الأدلة أو الروابط.'));
+  if (truncated || sources.length === 8 || connections.length > 20 || recordedEvents.length > 10 || eventCandidates.length === 10000) warnings.push(finding('review', 'gap', 'بلغت النتائج الحد الأقصى؛ قد لا تشمل اللوحة جميع الأدلة أو الروابط أو الأحداث.'));
   addFindings(store, id, 'summary', warnings);
   signal.throwIfAborted();
 

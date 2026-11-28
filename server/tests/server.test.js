@@ -156,6 +156,48 @@ test('workspace manual graph layout persists across local database restart', asy
   assert.deepEqual(restored.data.manual_graph, workspace.manual_graph);
 });
 
+test('sourced investigation events validate scope, quotation and date, persist, and protect references', async (t) => {
+  const app = await fixture(t);
+  const person = await app.create('Entity', { name: 'Alpha', type: 'person' });
+  const duplicate = await app.create('Entity', { name: 'Alpha duplicate', type: 'person' });
+  const outside = await app.create('Entity', { name: 'Outside', type: 'person' });
+  const doc = await app.create('Document', { title: 'Source', document_type: 'other', status: 'processed', pages: ['Alpha met Beta on 2024-01-15.'] });
+  const workspace = await app.create('Workspace', { name: 'Case', entity_ids: [person.id, duplicate.id], document_ids: [doc.id] });
+  const body = {
+    workspace_id: workspace.id, title: 'Reported meeting', event_type: 'meeting',
+    occurred_on: '2024-01-15', entity_ids: [duplicate.id], document_id: doc.id,
+    page: 1, quote: 'Alpha met Beta on 2024-01-15.'
+  };
+  const path = '/api/entities/InvestigationEvent';
+  const create = (item) => app.request(path, { method: 'POST', token: app.token, body: item });
+  assert.equal((await create({ ...body, entity_ids: [outside.id] })).status, 422);
+  assert.equal((await create({ ...body, entity_ids: [person.id, person.id] })).status, 422);
+  assert.equal((await create({ ...body, page: 2 })).status, 422);
+  assert.equal((await create({ ...body, quote: 'invented text' })).status, 422);
+  assert.equal((await create({ ...body, occurred_on: '2024-02-30' })).status, 422);
+  const created = await create(body);
+  assert.equal(created.status, 201);
+  assert.equal((await app.request(`${path}/${created.data.id}`, { method: 'PUT', token: app.token, body: { quote: 'not in source' } })).status, 422);
+  assert.equal((await app.request(`/api/entities/Entity/${duplicate.id}`, { method: 'DELETE', token: app.token })).status, 409);
+  assert.equal((await app.request(`/api/entities/Document/${doc.id}`, { method: 'DELETE', token: app.token })).status, 409);
+  assert.equal((await app.request(`/api/entities/Workspace/${workspace.id}`, { method: 'DELETE', token: app.token })).status, 409);
+  assert.equal((await app.call('mergeEntities', { primary_id: person.id, duplicate_id: duplicate.id })).status, 409);
+  assert.equal((await app.request(`/api/entities/Entity/${duplicate.id}`, { token: app.token })).status, 200);
+  await app.restart();
+  assert.equal((await app.request(`${path}/${created.data.id}`, { token: app.token })).data.quote, body.quote);
+  const backup = await app.request('/api/backup', { token: app.token });
+  assert.equal(backup.data.records.InvestigationEvent[0].id, created.data.id);
+  const broken = structuredClone(backup.data);
+  broken.records.Document = [];
+  assert.equal((await app.request('/api/backup', { method: 'POST', token: app.token, body: broken })).status, 422);
+  const invalidDate = structuredClone(backup.data);
+  invalidDate.records.InvestigationEvent[0].occurred_on = '2024-02-30';
+  assert.equal((await app.request('/api/backup', { method: 'POST', token: app.token, body: invalidDate })).status, 422);
+  assert.equal((await app.request('/api/backup', { method: 'POST', token: app.token, body: backup.data })).status, 200);
+  assert.equal((await app.request(`${path}/${created.data.id}`, { method: 'DELETE', token: app.token })).status, 200);
+  assert.equal((await app.request(`/api/entities/Entity/${duplicate.id}`, { method: 'DELETE', token: app.token })).status, 200);
+});
+
 test('allowlists, origin checks, IDs, schema and request limits reject unsafe requests', async (t) => {
   const app = await fixture(t);
   assert.equal((await app.request('/api/entities/NotAnEntity', { token: app.token })).status, 404);
@@ -208,6 +250,51 @@ test('local CSV handles BOM, quotes and newlines, imports entities and relations
   const txt = await app.upload('raw.txt', 'Plain text offline');
   const extracted = await app.request('/api/integrations/Core/ExtractDataFromUploadedFile', { method: 'POST', token: app.token, body: { file_url: txt.file_url, json_schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } } });
   assert.equal(extracted.data.output.text, 'Plain text offline');
+});
+
+test('CSV import keeps types separate and preserves conflicting existing attributes', async (t) => {
+  const app = await fixture(t);
+  const person = await app.create('Entity', { name: 'Alpha', type: 'person', attributes: { passport: 'existing' } });
+  const file = await app.upload('types.csv', 'name,type,passport\nAlpha,person,imported\nAlpha,company,company-id\nAlpha,company,another-id\n');
+  const result = await app.call('importCsv', { file_url: file.file_url });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.equal(result.data.preserved_attribute_count, 2);
+  const entities = (await app.request('/api/entities/Entity', { token: app.token })).data;
+  assert.equal(entities.length, 2);
+  assert.equal(entities.find((entity) => entity.id === person.id).attributes.passport, 'existing');
+  assert.equal(entities.find((entity) => entity.type === 'company').attributes.passport, 'company-id');
+  assert.equal(entities.find((entity) => entity.type === 'company').mention_count, 1);
+});
+
+test('CSV import rejects ambiguous matches atomically and reports unresolved relationship rows', async (t) => {
+  const app = await fixture(t);
+  await app.create('Entity', { name: 'Alpha', type: 'person' });
+  await app.create('Entity', { name: 'Alpha', type: 'company' });
+  await app.create('Entity', { name: 'Beta', type: 'person' });
+  const ambiguous = await app.upload('ambiguous.csv', 'name,type,source,target,relationship\nNew,person,Alpha,Beta,knows\n');
+  const failed = await app.call('importCsv', { file_url: ambiguous.file_url });
+  assert.equal(failed.status, 409);
+  assert.match(failed.data.error, /ambiguous endpoint/);
+  assert.equal((await app.request('/api/entities/Entity', { token: app.token })).data.some((entity) => entity.name === 'New'), false);
+  assert.equal((await app.request('/api/entities/Connection', { token: app.token })).data.length, 0);
+  assert.equal((await app.request('/api/entities/Document', { token: app.token })).data[0].status, 'failed');
+  const relations = await app.upload('relations.csv', 'source,target,relationship\nBeta,Missing,knows\n');
+  const result = await app.call('importCsv', { file_url: relations.file_url });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.equal(result.data.entity_count, 0);
+  assert.equal(result.data.unresolved_connection_count, 1);
+  assert.equal((await app.request('/api/entities/Entity', { token: app.token })).data.length, 3);
+});
+
+test('CSV import rejects same-type alias collisions rather than selecting one record', async (t) => {
+  const app = await fixture(t);
+  await app.create('Entity', { name: 'First', type: 'person', aliases: ['Shared'] });
+  await app.create('Entity', { name: 'Second', type: 'person', aliases: ['Shared'] });
+  const file = await app.upload('aliases.csv', 'name,type\nNew,person\nShared,person\n');
+  const result = await app.call('importCsv', { file_url: file.file_url });
+  assert.equal(result.status, 409);
+  assert.match(result.data.error, /review duplicates/);
+  assert.equal((await app.request('/api/entities/Entity', { token: app.token })).data.length, 2);
 });
 
 test('AI failure is explicit, has no cloud fallback and preserves previously extracted records', async (t) => {
@@ -841,6 +928,33 @@ test('blackboard reports missing evidence and model failures without inventing r
   assert.equal(failed.status, 'failed');
   assert.match(failed.error, /Local AI unavailable/);
   assert.ok(failed.findings.some((item) => item.worker === 'evidence'));
+});
+
+test('blackboard includes scoped recorded events and flags quotations changed since recording', async (t) => {
+  const app = await fixture(t);
+  const { alpha, document, workspace, body } = await blackboardFixture(app, 'Alpha appears alone.');
+  await app.create('InvestigationEvent', {
+    workspace_id: workspace.id, title: 'Reported activity', event_type: 'other', occurred_on: '2024-01-15',
+    entity_ids: [alpha.id], document_id: document.id, page: 1, quote: 'Alpha appears alone.'
+  });
+  const third = await app.create('Entity', { name: 'Third', type: 'person' });
+  await app.request(`/api/entities/Workspace/${workspace.id}`, { method: 'PUT', token: app.token, body: { entity_ids: [...workspace.entity_ids, third.id] } });
+  await app.create('InvestigationEvent', {
+    workspace_id: workspace.id, title: 'Outside entity selection', event_type: 'other', occurred_on: '2024-01-16',
+    entity_ids: [alpha.id, third.id], document_id: document.id, page: 1, quote: 'Alpha appears alone.'
+  });
+  const started = await app.request('/api/blackboard', { method: 'POST', token: app.token, body });
+  const board = await waitForBoard(app, started.data.id);
+  const event = board.findings.find((item) => item.kind === 'event');
+  assert.equal(board.findings.filter((item) => item.kind === 'event').length, 1);
+  assert.equal(event.source.text, 'Alpha appears alone.');
+  assert.equal(event.confidence, 'tentative');
+  await app.request(`/api/entities/Document/${document.id}`, { method: 'PUT', token: app.token, body: { pages: ['Changed source text.'], raw_text: 'Changed source text.' } });
+  const next = await app.request('/api/blackboard', { method: 'POST', token: app.token, body });
+  const updated = await waitForBoard(app, next.data.id);
+  const stale = updated.findings.find((item) => item.kind === 'event');
+  assert.equal(stale.source, null);
+  assert.match(stale.text, /لم يعد الاقتباس/);
 });
 
 test('blackboard cancellation aborts the local model request and preserves partial results', async (t) => {

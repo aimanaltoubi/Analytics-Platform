@@ -43,6 +43,10 @@ export function importBackup(body, store, integrations, dataDir) {
       records.push({ name, row });
     }
   }
+  for (const { name, row } of records) {
+    if (name !== 'InvestigationEvent') continue;
+    assert(seen.has(`Workspace:${row.workspace_id}`) && seen.has(`Document:${row.document_id}`) && row.entity_ids.every((id) => seen.has(`Entity:${id}`)), 422, 'Backup event references a missing record');
+  }
   const files = [], names = new Set();
   let total = 0;
   for (const file of body.files) {
