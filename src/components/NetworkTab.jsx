@@ -3,7 +3,7 @@ import { Network as NetworkIcon, Pencil, FileText, Info } from 'lucide-react';
 import NetworkGraph from '@/components/NetworkGraph';
 import ManualNetworkCanvas from '@/components/ManualNetworkCanvas';
 
-export default function NetworkTab({ workspaceId, manualGraph, entities, connections, documents, allEntities, onAddToWorkspace, onSaveManualGraph, onEntityUpdated }) {
+export default function NetworkTab({ workspaceId, manualGraph, entities, connections, documents, allEntities, onAddToWorkspace, onSaveManualGraph, onEntityUpdated, focusId, onFocusChange }) {
   const [mode, setMode] = useState('documents'); // documents | manual
 
   const docDerivedCount = connections.length;
@@ -44,7 +44,7 @@ export default function NetworkTab({ workspaceId, manualGraph, entities, connect
                 <FileText className="w-4 h-4 text-primary" />
                 <h3 className="font-heading font-semibold text-sm">شبكة التحليل المشتقة من المستندات</h3>
               </div>
-              <NetworkGraph entities={entities} connections={connections} height={620} onEntityUpdated={onEntityUpdated} />
+              <NetworkGraph entities={entities} connections={connections} height={620} onEntityUpdated={onEntityUpdated} focusId={focusId} onFocusChange={onFocusChange} />
             </>
           ) : (
             <div className="py-16 text-center">

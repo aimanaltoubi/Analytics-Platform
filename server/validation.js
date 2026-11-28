@@ -2,6 +2,14 @@ import { assert } from './errors.js';
 
 export const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(id);
 
+export function validateInvestigationEvent(event) {
+  assert(typeof event.title === 'string' && event.title.trim(), 422, 'Event title is required');
+  assert(validId(event.workspace_id) && validId(event.document_id), 422, 'Invalid event references');
+  assert(Array.isArray(event.entity_ids) && event.entity_ids.length > 0 && event.entity_ids.length <= 10 && event.entity_ids.every(validId) && new Set(event.entity_ids).size === event.entity_ids.length, 422, 'Select 1 to 10 distinct event entities');
+  const date = event.occurred_on;
+  assert(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date, 422, 'Invalid event date');
+}
+
 export function object(value, name = 'data') {
   assert(value !== null && typeof value === 'object' && !Array.isArray(value), 400, `${name} must be an object`);
   return value;

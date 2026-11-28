@@ -82,6 +82,8 @@ step in order. Each step has its own command; do not combine them.
 - **مراجعة التكرارات:** scan exact normalized names and aliases. Suggestions never merge automatically; confirmed merges can be undone unless related records have changed.
 - **مساعد الأدلة:** ask questions about processed documents and entity profiles. Answers show verified quotes and open the cited record or extracted PDF page. Common Arabic/English count questions read directly from SQLite; document questions normalize common Arabic spelling variants. If evidence cannot be verified, the assistant abstains. Chat history stays in the current window.
 - **Investigation Blackboard — the core investigative workspace:** create a reviewable investigation from 2–10 entities and 1–10 processed documents. Evidence, entity, relationship, contradiction, review, and summary roles produce explicit hypotheses, observations, supported claims, gaps, and contradictions. Findings remain tentative until an analyst accepts or rejects them; accepted findings can be filtered and exported to CSV. The Blackboard keeps source passages, claim type, confidence, review history, and existing database records separate. Investigations and review history persist locally and are included in backups.
+- **Sourced events:** in a workspace's timeline, analysts can record a dated event with selected entities and a matching quotation from a processed workspace document. These records persist locally and in backups; the quotation match does not prove the event or date. Events must be removed before deleting their referenced entity, document, or workspace, or merging a referenced entity as the duplicate.
+- **CSV import:** matches entity names and aliases within the same type, preserves existing conflicting attributes, and reports unresolved relationships. Ambiguous matches stop the import without partially changing entities or relationships; name matching is not proof of identity.
 - **Workspace Data Health:** show how complete and reviewable a workspace is, including processing status, evidence coverage, missing location coordinates, recent processing, entity-source links, and unresolved issues.
 - **Drill-down:** dashboard and yearly-statistics cards, chart slices, and bar rows open the matching entity, document, relationship, or alert list. Entity links include a direct route to edit the local profile.
 - **Field provenance:** extracted profile values link to the exact supporting document page and quote; changed or manually entered values are marked as manual. Reprocessing preserves manually edited values.
@@ -294,6 +296,7 @@ The Blackboard separates each stage of reasoning:
 - observations from passages where selected entities appear together;
 - duplicate or ambiguous entity review findings;
 - relationships extracted or imported from selected documents;
+- analyst-recorded sourced events whose entities and documents are in scope;
 - contradictions between different relationship types;
 - evidence gaps and truncation warnings;
 - verified claims summarized from the selected source text.
@@ -308,7 +311,8 @@ The Blackboard runs bounded deterministic roles followed by at most one local-mo
 summary request, not separate autonomous models. It scans selected names or
 aliases in overlapping document passages and checks existing relationships within
 the selected workspace scope. It reads at most 100 pages and 150,000 characters
-per document, retains at most eight passages and 20 relationships, and warns when
+per document, retains at most eight passages, 20 relationships, and 10 recorded
+events, and warns when
 results may be truncated. Source links open the current document, which may have
 changed since the finding was saved.
 
@@ -326,3 +330,14 @@ scoping, citation checks, hypothesis metadata, failure, cancellation, review,
 backup, and persistence. They do not measure real-model accuracy or certify
 investigation quality. Evaluate representative documents and require human review
 on the intended hardware before relying on the feature.
+
+The timeline also contains a separate analyst-entered sourced-event list. The
+older timeline explorer remains heuristic: it can associate a document date or
+creation date with a relationship and infer an event label. Neither should be
+treated as proof, and source documents may change after an event is saved.
+
+The workspace **تركيز التحقيق** selector (or clicking a node in the document
+network) focuses an entity across that network, the sourced-event list, and
+the heuristic timeline. Clear the selector to see all records. The manual
+graph and existing Blackboard findings are not filtered; the focused entity can
+be added explicitly to a new Blackboard investigation.

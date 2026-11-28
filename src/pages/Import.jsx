@@ -56,7 +56,7 @@ export default function Import() {
       const result = res.data || {};
       toast({
         title: 'تم الاستيراد بنجاح',
-        description: `الكيانات: ${result.entity_count || 0} • الروابط: ${result.connection_count || 0}`
+        description: `الكيانات: ${result.entity_count || 0} • الروابط: ${result.connection_count || 0} • الروابط غير المحلولة: ${result.unresolved_connection_count || 0} • السمات المحفوظة دون استبدال: ${result.preserved_attribute_count || 0}`
       });
       reset();
       if (inputRef.current) inputRef.current.value = '';
@@ -210,7 +210,7 @@ export default function Import() {
             <div>Ahmad Abdullah,United Transport Co,works at</div>
           </div>
         </div>
-        <p className="text-muted-foreground">الكيانات المكررة تُوحَّد تلقائياً مع الموجود بالاسم أو الأسماء البديلة.</p>
+        <p className="text-muted-foreground">تُطابق الأسماء والأسماء البديلة ضمن النوع نفسه فقط. لا تُستبدل السمات الموجودة عند التعارض. يوقف الاستيراد إذا كانت المطابقة ملتبسة؛ طابق الأسماء لا يثبت الهوية.</p>
       </div>
 
       <WatchlistImporter />

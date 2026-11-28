@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Calendar, MapPin, ArrowLeft, Clock, Users, Navigation, Handshake, Phone } from 'lucide-react';
+import { matchesWorkspaceFocus } from '@/lib/workspaceFocus';
 
 function parseDate(str) {
   if (!str) return null;
@@ -49,7 +50,7 @@ const KIND_META = {
   other: { label: 'رابط', icon: ArrowLeft, color: 'bg-slate-100 text-slate-700' }
 };
 
-export default function WorkspaceTimelineExplorer({ entities = [], allEntities = [], connections = [], documents = [] }) {
+export default function WorkspaceTimelineExplorer({ entities = [], allEntities = [], connections = [], documents = [], focusId }) {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [focusDate, setFocusDate] = useState('');
@@ -71,6 +72,7 @@ export default function WorkspaceTimelineExplorer({ entities = [], allEntities =
   const events = useMemo(() => {
     const list = [];
     connections.forEach((c) => {
+      if (!matchesWorkspaceFocus(focusId, [c.source_entity_id, c.target_entity_id])) return;
       const doc = c.document_id ? docById[c.document_id] : null;
       const dateEnt = c.document_id
         ? entList.find((e) => e.type === 'date' && (e.document_ids || []).includes(c.document_id))
@@ -98,7 +100,7 @@ export default function WorkspaceTimelineExplorer({ entities = [], allEntities =
       });
     });
     return list.sort((a, b) => a.date - b.date);
-  }, [entList, connections, docById, entById]);
+  }, [entList, connections, docById, entById, focusId]);
 
   const filtered = useMemo(() => {
     return events.filter((e) => {
