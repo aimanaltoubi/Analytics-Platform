@@ -4,7 +4,7 @@ Strategic Data Fusion is a fully local document and entity analysis application.
 
 ## Current download for an offline Windows PC
 
-**What is available now:** the published v1.2.0 release is a Windows x64 two-file package.
+**What is available now:** the published v1.2.1 release is a Windows x64 two-file package.
 Download the installer and the `.gguf` model, keep them in the same folder, and run
 the installer from that folder to enable AI offline. The installer alone does not
 include the model. The planned single-file installer is not published.
@@ -32,7 +32,7 @@ step in order. Each step has its own command; do not combine them.
 3. Download the installer:
 
    ```bat
-   curl --fail --location --retry 5 --output "Strategic Data Fusion-Setup-1.2.0-x64.exe" "https://github.com/aimanaltoubi/Analytics-Platform/releases/download/v1.2.0/Strategic.Data.Fusion-Setup-1.2.0-x64.exe"
+   curl --fail --location --retry 5 --output "Strategic Data Fusion-Setup-1.2.1-x64.exe" "https://github.com/aimanaltoubi/Analytics-Platform/releases/download/v1.2.1/Strategic.Data.Fusion-Setup-1.2.1-x64.exe"
    ```
 
 4. Download the AI model. This is approximately 9 GB and may take a while:
@@ -46,19 +46,19 @@ step in order. Each step has its own command; do not combine them.
 5. Confirm both downloaded files are present and the model download is complete:
 
    ```bat
-   dir "Strategic Data Fusion-Setup-1.2.0-x64.exe"
+   dir "Strategic Data Fusion-Setup-1.2.1-x64.exe"
    dir "Qwen2.5-14B-Instruct-Q4_K_M.gguf"
    ```
 
 6. Record the installer checksum and verify the model remains locally available:
 
    ```bat
-   certutil -hashfile "Strategic Data Fusion-Setup-1.2.0-x64.exe" SHA256
+   certutil -hashfile "Strategic Data Fusion-Setup-1.2.1-x64.exe" SHA256
    certutil -hashfile "Qwen2.5-14B-Instruct-Q4_K_M.gguf" SHA256
    ```
 
    The published installer SHA-256 is:
-   `122e7b1c c1eaf05d b259006f 3ad7b24e dbe75ae4 35a9b797 ed05c324 e6cc27ee`.
+   `08d38f76 eed88c4e 41dc3d05 3129ecd3 3da0908b 057ef96d e99f5462 0c63821c`.
    Download the model again if its checksum or file size differs from the trusted
    release source. Do not install if the installer checksum does not match.
 
@@ -67,7 +67,7 @@ step in order. Each step has its own command; do not combine them.
    model together, with their exact filenames.
 
 8. On the offline PC, copy the folder onto its local disk. Open that folder and
-   double-click `Strategic Data Fusion-Setup-1.2.0-x64.exe`. The installer reads
+   double-click `Strategic Data Fusion-Setup-1.2.1-x64.exe`. The installer reads
    the model beside itself and copies it into the application; it does not
    download the model. If setup warns that the model is missing, close setup,
    put the `.gguf` beside the installer, and run the installer again.
