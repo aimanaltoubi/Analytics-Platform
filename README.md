@@ -4,7 +4,7 @@ Strategic Data Fusion is a fully local document and entity analysis application.
 
 ## Current download for an offline Windows PC
 
-**What is available now:** the published v1.2.1 release is a Windows x64 two-file package.
+**What is available now:** the latest published release is a Windows x64 two-file package.
 Download the installer and the `.gguf` model, keep them in the same folder, and run
 the installer from that folder to enable AI offline. The installer alone does not
 include the model. The planned single-file installer is not published.
@@ -32,8 +32,11 @@ step in order. Each step has its own command; do not combine them.
 3. Download the installer:
 
    ```bat
-   curl --fail --location --retry 5 --output "Strategic Data Fusion-Setup-1.2.1-x64.exe" "https://github.com/aimanaltoubi/Analytics-Platform/releases/download/v1.2.1/Strategic.Data.Fusion-Setup-1.2.1-x64.exe"
+   curl --fail --location --retry 5 --output "Strategic.Data.Fusion-Setup-x64.exe" "https://github.com/aimanaltoubi/Analytics-Platform/releases/latest/download/Strategic.Data.Fusion-Setup-x64.exe"
    ```
+
+   This URL resolves to the latest published release, not to an older version.
+   The release page is at https://github.com/aimanaltoubi/Analytics-Platform/releases/latest.
 
 4. Download the AI model. This is approximately 9 GB and may take a while:
 
@@ -46,19 +49,19 @@ step in order. Each step has its own command; do not combine them.
 5. Confirm both downloaded files are present and the model download is complete:
 
    ```bat
-   dir "Strategic Data Fusion-Setup-1.2.1-x64.exe"
+   dir "Strategic.Data.Fusion-Setup-x64.exe"
    dir "Qwen2.5-14B-Instruct-Q4_K_M.gguf"
    ```
 
 6. Record the installer checksum and verify the model remains locally available:
 
    ```bat
-   certutil -hashfile "Strategic Data Fusion-Setup-1.2.1-x64.exe" SHA256
+   certutil -hashfile "Strategic.Data.Fusion-Setup-x64.exe" SHA256
    certutil -hashfile "Qwen2.5-14B-Instruct-Q4_K_M.gguf" SHA256
    ```
 
-   The published installer SHA-256 is:
-   `08d38f76 eed88c4e 41dc3d05 3129ecd3 3da0908b 057ef96d e99f5462 0c63821c`.
+   Compare the installer SHA-256 against the checksum on the
+   [latest release page](https://github.com/aimanaltoubi/Analytics-Platform/releases/latest).
    Download the model again if its checksum or file size differs from the trusted
    release source. Do not install if the installer checksum does not match.
 
@@ -67,7 +70,7 @@ step in order. Each step has its own command; do not combine them.
    model together, with their exact filenames.
 
 8. On the offline PC, copy the folder onto its local disk. Open that folder and
-   double-click `Strategic Data Fusion-Setup-1.2.1-x64.exe`. The installer reads
+   double-click `Strategic.Data.Fusion-Setup-x64.exe`. The installer reads
    the model beside itself and copies it into the application; it does not
    download the model. If setup warns that the model is missing, close setup,
    put the `.gguf` beside the installer, and run the installer again.
@@ -249,23 +252,25 @@ and installation with the sidecar present and missing. Scanned PDFs/images requi
 OCR, which is not bundled. This source-level evaluation does not certify native
 Windows installation, GUI behavior, or real-model performance.
 
-## For maintainers: build the single-file installer
-
-These are build instructions, not download or install instructions for end users.
-The command below creates a new installer from a Windows build PC; it does not
-download the installer and this build has not been published as a GitHub release.
+## For maintainers: build and publish the Windows installer
 
 On a Windows build PC, first add the complete Windows llama.cpp runtime and one
-GGUF model to `resources/ai/`. Install Inno Setup 6 and make `ISCC.exe` available
-on `PATH`. Then, from the repository folder, run:
+GGUF model to `resources/ai/`. Then, from the repository folder, run:
 
 ```bash
 npm run package:win
 ```
 
-The build creates one self-contained installer in `release/`. It includes the local llama.cpp runtime and GGUF model, and installs both into the application directory. The model is read directly from `resources/ai/` during installer compilation, avoiding an extra staged model copy. The installer is several gigabytes; use exFAT or NTFS when transferring it by USB. The destination PC needs about 30 GB free during installation, and 32 GB RAM is recommended for the bundled model.
+The build creates `release/Strategic.Data.Fusion-Setup-x64.exe`. It includes the
+local runtime, but not the GGUF model; the installer copies the model from beside
+itself during setup. Test the installer and AI on a clean Windows PC before
+deployment.
 
-The offline installer includes all required AI files, so the destination PC needs no internet access or separate model download. This large single-file installer uses Inno Setup; the regular NSIS installer format remains limited to smaller packages.
+Every release marked as latest must include the installer under that exact
+filename, or the latest download link above will fail. Upload the installer and
+its SHA-256 in the release notes before publishing a release as latest. The
+version is still recorded in the application and release tag. Version-specific
+URLs deliberately continue to serve their original versions.
 
 A portable executable can be built with:
 
