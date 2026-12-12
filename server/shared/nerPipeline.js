@@ -106,6 +106,87 @@ const ANALYSIS_PROMPT = `أنت محلل روابط خبير. سيعرض علي�
 نص المستند:
 """${'__TEXT__'}"""`;
 
+// تقسيم المستندات الطويلة: يُقسَّم النص إلى مقاطع تناسب نافذة سياق النموذج المحلي
+// وتُحلَّل كل مقطع على حدة ثم تُدمَج النتائج، فلا يوجد حد عملي لحجم المستند.
+const ANALYSIS_CHUNK_CHARS = 36000;
+const ANALYSIS_CHUNK_OVERLAP = 500;
+
+function splitTextForAnalysis(text, chunkChars = ANALYSIS_CHUNK_CHARS) {
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + chunkChars);
+    if (end < text.length) {
+      // فضّل القطع عند حدود الفقرات أو الجمل كي لا تُقسم الأسماء والأدلة
+      const window = text.slice(start, end);
+      const breakAt = Math.max(window.lastIndexOf('\n'), window.lastIndexOf('. '), window.lastIndexOf('؟'), window.lastIndexOf('۔'));
+      if (breakAt > chunkChars * 0.5) end = start + breakAt + 1;
+    }
+    chunks.push(text.slice(start, end));
+    if (end >= text.length) break;
+    start = Math.max(end - ANALYSIS_CHUNK_OVERLAP, start + 1);
+  }
+  return chunks;
+}
+
+function mergeAnalyses(results) {
+  const summaries = [];
+  const entities = [];
+  const entityIndex = Object.create(null);
+  const relationships = [];
+  const relationshipKeys = new Set();
+  for (const result of results) {
+    if (result && typeof result.summary === 'string' && result.summary.trim()) summaries.push(result.summary.trim());
+    for (const ent of (Array.isArray(result?.entities) ? result.entities : [])) {
+      if (!ent || !ent.name) continue;
+      const key = entityKey(ent.name, ent.type || 'other');
+      const existing = entityIndex[key];
+      if (!existing) {
+        const copy = { ...ent, aliases: Array.isArray(ent.aliases) ? [...ent.aliases] : [], attributes: { ...(ent.attributes || {}) } };
+        entityIndex[key] = copy;
+        entities.push(copy);
+      } else {
+        for (const alias of (Array.isArray(ent.aliases) ? ent.aliases : [])) {
+          if (!existing.aliases.includes(alias)) existing.aliases.push(alias);
+        }
+        for (const [name, value] of Object.entries(ent.attributes || {})) {
+          if (existing.attributes[name] == null || existing.attributes[name] === '') existing.attributes[name] = value;
+        }
+        if (!existing.role && ent.role) existing.role = ent.role;
+      }
+    }
+    for (const rel of (Array.isArray(result?.relationships) ? result.relationships : [])) {
+      if (!rel || !rel.source || !rel.target) continue;
+      const key = `${normalize(rel.source)}|${normalize(rel.target)}|${normalize(rel.type || '')}`;
+      if (relationshipKeys.has(key)) continue;
+      relationshipKeys.add(key);
+      relationships.push(rel);
+    }
+  }
+  return { summary: summaries.join('\n'), entities, relationships };
+}
+
+const isContextSizeError = (error) =>
+  /exceed[\s\S]*context|context size|n_ctx/i.test(String(error?.message || ''));
+
+// يحلّل مقطعاً واحداً؛ وإذا تجاوز سياق النموذج رغم التقدير، يُقسَّم تلقائياً ويعاد الدمج
+async function analyzeChunk(localClient, text) {
+  try {
+    return await localClient.asServiceRole.integrations.Core.InvokeLLM({
+      prompt: ANALYSIS_PROMPT.replace('__TEXT__', text),
+      response_json_schema: ANALYSIS_SCHEMA
+    });
+  } catch (error) {
+    if (!isContextSizeError(error) || text.length < 2000) throw error;
+    const midpoint = Math.floor(text.length / 2);
+    const newlineAt = text.lastIndexOf('\n', midpoint);
+    const splitAt = newlineAt > text.length * 0.25 ? newlineAt + 1 : midpoint;
+    const first = await analyzeChunk(localClient, text.slice(0, splitAt));
+    const second = await analyzeChunk(localClient, text.slice(Math.max(0, splitAt - ANALYSIS_CHUNK_OVERLAP)));
+    return mergeAnalyses([first, second]);
+  }
+}
+
 // يستخرج التاريخ المرجعي للمستند من كيانات التاريخ التي استخرجها النموذج،
 // مع التراجع إلى التاريخ المهيمن في النص. يُرجع سلسلة ISO (YYYY-MM-DD) أو فارغ.
 function extractReferenceDate(entities, fullText) {
@@ -210,10 +291,11 @@ export async function runNer(localClient, doc, document_id, fullText) {
 
   let llmResult;
   try {
-    llmResult = await localClient.asServiceRole.integrations.Core.InvokeLLM({
-      prompt: ANALYSIS_PROMPT.replace('__TEXT__', fullText),
-      response_json_schema: ANALYSIS_SCHEMA
-    });
+    const results = [];
+    for (const chunk of splitTextForAnalysis(fullText)) {
+      results.push(await analyzeChunk(localClient, chunk));
+    }
+    llmResult = results.length === 1 ? results[0] : mergeAnalyses(results);
   } catch (error) {
     await localClient.entities.Document.update(document_id, { status: 'failed', error_message: error.message });
     throw error;

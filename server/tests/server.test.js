@@ -325,7 +325,7 @@ function sample(schema) {
   return 'Local result';
 }
 
-async function fakeAI(t, completion = (schema) => sample(schema), { delayMs = 0, loadingHealthChecks = 0, connectionFailures = 0 } = {}) {
+async function fakeAI(t, completion = (schema) => sample(schema), { delayMs = 0, loadingHealthChecks = 0, connectionFailures = 0, contextLimitChars = 0 } = {}) {
   let healthChecks = 0;
   const server = createServer(async (req, res) => {
     if (req.url === '/health') {
@@ -343,6 +343,11 @@ async function fakeAI(t, completion = (schema) => sample(schema), { delayMs = 0,
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (contextLimitChars && body.messages[0].content.length > contextLimitChars) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 400, message: `request (${body.messages[0].content.length} tokens) exceeds the available context size (${contextLimitChars} tokens), try increasing it`, type: 'exceed_context_size_error' } }));
+      return;
+    }
     const content = completion(body.response_format?.json_schema?.schema, body);
     if (delayMs) await new Promise((done) => setTimeout(done, delayMs));
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -380,6 +385,43 @@ test('every ported function executes against local SQLite and local compatible A
   const screening = await app.call('screenManifest', { manifest_id: manifest.id });
   assert.equal(screening.data.email_sent, 0);
   assert.equal(screening.data.notifications_sent, 0);
+});
+
+const chunkAwareAnalysis = (_schema, body) => {
+  const content = body.messages[0].content;
+  const entities = [];
+  if (content.includes('عمر الناصر')) entities.push({ name: 'عمر الناصر', type: 'person' });
+  if (content.includes('زياد الحموي')) entities.push({ name: 'زياد الحموي', type: 'person' });
+  return { summary: 'ملخص مقطع', entities, relationships: [] };
+};
+
+test('documents larger than a single model prompt are analyzed in chunks and merged', async (t) => {
+  const aiBaseUrl = await fakeAI(t, chunkAwareAnalysis);
+  const app = await fixture(t, { aiBaseUrl });
+  const filler = 'هذا سطر حشو لا يحتوي معلومات مهمة.\n'.repeat(6000);
+  const rawText = `بداية التقرير: التقى عمر الناصر بالشركاء في دمشق.\n${filler}\nنهاية التقرير: غادر زياد الحموي الاجتماع.`;
+  assert.ok(rawText.length > 150000);
+  const doc = await app.create('Document', { title: 'تقرير طويل', raw_text: rawText, status: 'pending' });
+  const result = await app.call('processDocument', { document_id: doc.id });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.equal(result.data.entity_count, 2);
+  const names = (await app.request('/api/entities/Entity', { token: app.token })).data.map((entity) => entity.name);
+  assert.ok(names.includes('عمر الناصر'));
+  assert.ok(names.includes('زياد الحموي'));
+  const stored = (await app.request(`/api/entities/Document/${doc.id}`, { token: app.token })).data;
+  assert.equal(stored.status, 'processed');
+  assert.match(stored.summary, /ملخص مقطع\n/);
+});
+
+test('analysis retries with smaller chunks when the model reports a context size overflow', async (t) => {
+  const aiBaseUrl = await fakeAI(t, chunkAwareAnalysis, { contextLimitChars: 20000 });
+  const app = await fixture(t, { aiBaseUrl });
+  const filler = 'سطر حشو إضافي ضمن التقرير الميداني.\n'.repeat(800);
+  const rawText = `بداية التقرير: التقى عمر الناصر بالشركاء في دمشق.\n${filler}\nنهاية التقرير: غادر زياد الحموي الاجتماع.`;
+  const doc = await app.create('Document', { title: 'تقرير يتجاوز السياق', raw_text: rawText, status: 'pending' });
+  const result = await app.call('processDocument', { document_id: doc.id });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.equal(result.data.entity_count, 2);
 });
 
 test('duplicate review scans matching aliases and merge undo restores IDs and references', async (t) => {

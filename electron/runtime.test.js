@@ -60,7 +60,7 @@ test('launchAiServer passes loopback-only arguments to the bundled process', () 
   assert.equal(result, fakeChild);
   assert.deepEqual(call, [
     bundle.executable,
-    ['--model', bundle.model, '--host', '127.0.0.1', '--port', '49152', '--ctx-size', '8192', '--jinja'],
+    ['--model', bundle.model, '--host', '127.0.0.1', '--port', '49152', '--ctx-size', '32768', '--jinja'],
     { cwd: bundle.directory, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
   ]);
 });

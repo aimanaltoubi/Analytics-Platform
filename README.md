@@ -160,7 +160,9 @@ Electron starts the API on a random loopback port and stores persistent data und
 
 Database, authentication, upload, backup, CSV, text, and PDF features work without an AI model. AI extraction and analysis require a local llama.cpp server bundle.
 
-On the supplied 14B model, local analysis can take several minutes, especially on first use. Keep the application open while it runs. The app waits for the local model server to finish loading, then allows up to 10 minutes for the analysis request.
+On the supplied 14B model, local analysis can take several minutes, especially on first use. Keep the application open while it runs. The app waits for the local model server to finish loading, then allows up to 10 minutes for each analysis request.
+
+Long documents are not limited by the model's context window: document analysis splits the extracted text into context-sized chunks, analyzes each chunk, and merges the extracted entities, relationships, and summaries. A 100+ page PDF therefore processes completely, but takes proportionally longer (each chunk is a separate model request).
 
 For Windows packaging, extract the complete official llama.cpp CPU x64 release into `resources/ai/`, then add one GGUF instruct model. The directory must include at least:
 
@@ -228,7 +230,7 @@ at least 32 GB RAM and the supplied runtime/model in `resources/ai/`. In one CMD
 window start the model:
 
 ```bat
-resources\ai\llama-server.exe --model resources\ai\Qwen2.5-14B-Instruct-Q4_K_M.gguf --host 127.0.0.1 --port 8081 --ctx-size 8192 --jinja
+resources\ai\llama-server.exe --model resources\ai\Qwen2.5-14B-Instruct-Q4_K_M.gguf --host 127.0.0.1 --port 8081 --ctx-size 32768 --jinja
 ```
 
 Wait until the server has loaded the model, then in a second CMD window:
