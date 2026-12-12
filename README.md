@@ -164,6 +164,8 @@ On the supplied 14B model, local analysis can take several minutes, especially o
 
 Long documents are not limited by the model's context window: document analysis splits the extracted text into context-sized chunks, analyzes each chunk, and merges the extracted entities, relationships, and summaries. A 100+ page PDF therefore processes completely, but takes proportionally longer (each chunk is a separate model request).
 
+The desktop app starts the bundled model server with a 32768-token context window. If the server exits during startup (for example when the machine cannot allocate the larger context's memory), the app automatically relaunches it with 16384 and then 8192 tokens before reporting the AI as unavailable. Smaller contexts still analyze complete documents; they only produce more chunks.
+
 For Windows packaging, extract the complete official llama.cpp CPU x64 release into `resources/ai/`, then add one GGUF instruct model. The directory must include at least:
 
 ```text
