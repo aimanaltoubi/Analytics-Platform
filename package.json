@@ -1,7 +1,7 @@
 {
   "name": "strategic-data-fusion",
   "private": true,
-  "version": "1.2.1",
+  "version": "1.2.2",
   "type": "module",
   "main": "electron/main.js",
   "description": "Offline document and entity analysis for Windows",
@@ -131,12 +131,19 @@
       {
         "from": "resources/ai",
         "to": "ai",
-        "filter": ["**/*", "!*.gguf"]
+        "filter": [
+          "**/*",
+          "!*.gguf"
+        ]
       }
     ],
-    "asarUnpack": ["node_modules/pdfjs-dist/**/*"],
+    "asarUnpack": [
+      "node_modules/pdfjs-dist/**/*"
+    ],
     "win": {
-      "target": ["nsis"]
+      "target": [
+        "nsis"
+      ]
     },
     "nsis": {
       "artifactName": "Strategic.Data.Fusion-Setup-${arch}.${ext}",
