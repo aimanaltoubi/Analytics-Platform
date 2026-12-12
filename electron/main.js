@@ -2,11 +2,11 @@ import { app, BrowserWindow, dialog, session } from 'electron';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { startServer } from '../server/index.js';
-import { findAiBundle, launchAiServer, reserveLoopbackPort, stopChild } from './runtime.js';
+import { findAiBundle, reserveLoopbackPort, startAiServerWithFallback, stopChild } from './runtime.js';
 
 let mainWindow;
 let localServer;
-let aiProcess;
+let aiController;
 let shuttingDown = false;
 const aiRuntime = { state: 'starting', error: '', detail: '', startedAt: 0 };
 
@@ -32,25 +32,23 @@ async function createWindow() {
   if (bundle) {
     const port = await reserveLoopbackPort();
     aiBaseUrl = `http://127.0.0.1:${port}`;
-    aiProcess = launchAiServer(bundle, port);
-    aiProcess.once('error', (error) => {
-      aiRuntime.state = 'unavailable';
-      aiRuntime.error = error.message;
-      console.error('Could not start the local AI server:', error);
-    });
-    aiProcess.once('exit', (code, signal) => {
-      if (!shuttingDown) {
+    aiController = startAiServerWithFallback(bundle, port, {
+      isShuttingDown: () => shuttingDown,
+      onError: (error) => {
+        aiRuntime.state = 'unavailable';
+        aiRuntime.error = error.message;
+        console.error('Could not start the local AI server:', error);
+      },
+      onExhausted: (code, signal) => {
         aiRuntime.state = 'unavailable';
         aiRuntime.error = `Local AI server exited (${signal || code})`;
         console.error(aiRuntime.error);
+      },
+      onOutput: (chunk) => {
+        const lines = String(chunk).trim().split(/\r?\n/).filter(Boolean);
+        if (lines.length) aiRuntime.detail = lines.at(-1).slice(0, 240);
       }
     });
-    const recordOutput = (chunk) => {
-      const lines = String(chunk).trim().split(/\r?\n/).filter(Boolean);
-      if (lines.length) aiRuntime.detail = lines.at(-1).slice(0, 240);
-    };
-    aiProcess.stdout?.on('data', recordOutput);
-    aiProcess.stderr?.on('data', recordOutput);
   } else {
     aiRuntime.state = 'unavailable';
     aiRuntime.error = `AI runtime or GGUF model not found in ${runtimeDirectory}`;
@@ -101,7 +99,7 @@ async function shutdown(exitCode = 0) {
   shuttingDown = true;
   try {
     if (localServer) await localServer.close();
-    await stopChild(aiProcess);
+    await stopChild(aiController?.child);
   } catch (error) {
     console.error('Desktop shutdown failed:', error);
     exitCode = 1;

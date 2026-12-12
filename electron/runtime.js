@@ -47,12 +47,16 @@ export async function reserveLoopbackPort() {
   return port;
 }
 
-export function launchAiServer(bundle, port, spawnProcess = spawn) {
+// أحجام نافذة السياق بترتيب تنازلي: يبدأ الخادم بالأكبر، وعند فشل الإقلاع
+// (مثل تعذّر حجز ذاكرة الـKV cache على الأجهزة محدودة الذاكرة) يُعاد التشغيل بحجم أصغر
+export const AI_CONTEXT_SIZES = [32768, 16384, 8192];
+
+export function launchAiServer(bundle, port, spawnProcess = spawn, contextSize = AI_CONTEXT_SIZES[0]) {
   const child = spawnProcess(bundle.executable, [
     '--model', bundle.model,
     '--host', '127.0.0.1',
     '--port', String(port),
-    '--ctx-size', '32768',
+    '--ctx-size', String(contextSize),
     '--jinja'
   ], {
     cwd: bundle.directory,
@@ -62,6 +66,39 @@ export function launchAiServer(bundle, port, spawnProcess = spawn) {
   child.stdout?.on('data', (chunk) => console.log(`[local-ai] ${String(chunk).trimEnd()}`));
   child.stderr?.on('data', (chunk) => console.error(`[local-ai] ${String(chunk).trimEnd()}`));
   return child;
+}
+
+// يشغّل الخادم المحلي ويعيد المحاولة بسياق أصغر إذا خرج قبل النجاح،
+// فلا يبقى الذكاء الاصطناعي معطّلاً على الأجهزة التي لا تتسع ذاكرتها للسياق الأكبر
+export function startAiServerWithFallback(bundle, port, {
+  contextSizes = AI_CONTEXT_SIZES,
+  spawnProcess = spawn,
+  isShuttingDown = () => false,
+  onExhausted = () => {},
+  onError = () => {},
+  onOutput = () => {}
+} = {}) {
+  const controller = { child: null, contextSize: contextSizes[0] };
+  const start = (index) => {
+    const contextSize = contextSizes[index];
+    controller.contextSize = contextSize;
+    const child = launchAiServer(bundle, port, spawnProcess, contextSize);
+    controller.child = child;
+    child.once('error', onError);
+    child.stdout?.on('data', onOutput);
+    child.stderr?.on('data', onOutput);
+    child.once('exit', (code, signal) => {
+      if (isShuttingDown()) return;
+      if (index + 1 < contextSizes.length) {
+        console.warn(`[local-ai] server exited (${signal || code}) with --ctx-size ${contextSize}; retrying with --ctx-size ${contextSizes[index + 1]}`);
+        start(index + 1);
+        return;
+      }
+      onExhausted(code, signal);
+    });
+  };
+  start(0);
+  return controller;
 }
 
 export async function stopChild(child, timeoutMs = 5000) {
