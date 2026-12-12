@@ -52,7 +52,7 @@ export function launchAiServer(bundle, port, spawnProcess = spawn) {
     '--model', bundle.model,
     '--host', '127.0.0.1',
     '--port', String(port),
-    '--ctx-size', '8192',
+    '--ctx-size', '32768',
     '--jinja'
   ], {
     cwd: bundle.directory,
