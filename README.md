@@ -29,14 +29,12 @@ step in order. Each step has its own command; do not combine them.
    cd /d "%USERPROFILE%\Downloads\StrategicDataFusion-Offline"
    ```
 
-3. Download the installer:
+3. Download the latest installer (this command always fetches the newest
+   published release; no version number is needed):
 
    ```bat
    curl --fail --location --retry 5 --output "Strategic.Data.Fusion-Setup-x64.exe" "https://github.com/aimanaltoubi/Analytics-Platform/releases/latest/download/Strategic.Data.Fusion-Setup-x64.exe"
    ```
-
-   This URL resolves to the latest published release, not to an older version.
-   The release page is at https://github.com/aimanaltoubi/Analytics-Platform/releases/latest.
 
 4. Download the AI model. This is approximately 9 GB and may take a while:
 
