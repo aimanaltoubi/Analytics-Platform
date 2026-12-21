@@ -174,7 +174,7 @@ export async function startServer({ dataDir = '.local-data', staticDir, port = 0
             assert(investigations.size === 0, 409, 'Wait for the current investigation to finish');
             const board = createInvestigation(store, user, body);
             const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(new Error('Investigation exceeded the 10 minute limit')), 10 * 60 * 1000);
+            const timeout = setTimeout(() => controller.abort(new Error('Investigation exceeded the 30 minute limit')), 30 * 60 * 1000);
             timeout.unref();
             investigations.set(board.id, controller);
             const job = runInvestigation(store, integrations, board.id, controller.signal).catch((error) => {

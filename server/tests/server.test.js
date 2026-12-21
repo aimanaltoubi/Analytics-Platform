@@ -914,66 +914,156 @@ async function waitForBoard(app, id, predicate = (board) => board.status !== 'ru
   assert.fail('Investigation did not reach expected state');
 }
 
-test('blackboard scopes evidence, verifies quotations, records review and survives backup and restart', async (t) => {
-  let prompt;
-  const aiBaseUrl = await fakeAI(t, (_schema, request) => {
-    prompt = request.messages[0].content;
-    const sources = JSON.parse(prompt.split('Sources: ')[1]);
-    return { claims: [
+/**
+ * Fake local model for the blackboard: dispatches on the strict JSON schema of each request so the
+ * controller, summary, critic, and hypothesis specialists each receive a scripted reply.
+ */
+function boardAI(t, { plan = [], claims = () => [], verdicts = () => [], hypotheses = () => [], controller, delayMs = 0 } = {}) {
+  const prompts = [];
+  let step = 0;
+  const aiBaseUrl = fakeAI(t, (schema, request) => {
+    const prompt = request.messages[0].content;
+    prompts.push(prompt);
+    const props = schema?.properties || {};
+    if (props.next) {
+      const options = props.next.enum;
+      if (controller) return controller(options, prompt);
+      const preferred = plan.slice(step).find((name) => options.includes(name));
+      if (preferred) step = plan.indexOf(preferred, step) + 1;
+      return { next: preferred || options[options.length - 1], reason: 'scripted' };
+    }
+    if (props.claims) return { claims: claims(JSON.parse(prompt.split('Sources: ')[1]), prompt) };
+    if (props.verdicts) return { verdicts: verdicts(JSON.parse(prompt.split('Claims: ')[1].split('\n\nOther board items:')[0])) };
+    if (props.hypotheses) return { hypotheses: hypotheses() };
+    return sample(schema);
+  }, { delayMs });
+  return { aiBaseUrl, prompts };
+}
+
+test('blackboard controller schedules specialists from the board and the critic challenges claims', async (t) => {
+  const ai = boardAI(t, {
+    plan: ['relationship', 'contradiction', 'summary', 'critic', 'hypothesis', 'coverage', 'stop'],
+    claims: (sources) => [
       { text: 'Alpha met Beta.', source_id: sources[0].id, quote: 'Alpha met Beta in 2024.' },
+      { text: 'Alpha controls Beta.', source_id: sources[0].id, quote: 'Alpha met Beta in 2024.' },
       { text: 'Invented connection', source_id: sources[0].id, quote: 'This invented quotation is not in the document.' }
-    ] };
+    ],
+    verdicts: (claims) => [
+      { claim_id: claims[0].claim_id, verdict: 'supported', note: 'Quote states it plainly.' },
+      { claim_id: claims[1].claim_id, verdict: 'overreach', note: 'A meeting does not show control.' },
+      { claim_id: 'missing', verdict: 'supported', note: 'ignored' }
+    ],
+    hypotheses: () => [{ text: 'Alpha and Beta met once.', status: 'weakened', basis: 'Conflicting relationship records and a critiqued claim.' }]
   });
-  const app = await fixture(t, { aiBaseUrl });
+  const app = await fixture(t, { aiBaseUrl: await ai.aiBaseUrl });
   const { alpha, beta, document, body } = await blackboardFixture(app);
   const outside = await app.create('Document', { title: 'Outside', status: 'processed', raw_text: 'Alpha met Beta SECRET-OUTSIDE.' });
   await app.create('Connection', { source_entity_id: alpha.id, target_entity_id: beta.id, relationship_type: 'met', document_id: document.id, evidence: 'Alpha met Beta in 2024.' });
+  await app.create('Connection', { source_entity_id: beta.id, target_entity_id: alpha.id, relationship_type: 'owns', document_id: document.id });
   await app.create('Connection', { source_entity_id: alpha.id, target_entity_id: beta.id, relationship_type: 'outside', document_id: outside.id });
   assert.equal((await app.request('/api/blackboard', { method: 'POST', body })).status, 401);
   assert.equal((await app.request('/api/blackboard', { method: 'POST', token: app.token, body: { ...body, document_ids: [outside.id] } })).status, 400);
   const started = await app.request('/api/blackboard', { method: 'POST', token: app.token, body });
   assert.equal(started.status, 202, JSON.stringify(started.data));
+  assert.equal(started.data.stage, 'controller');
   const board = await waitForBoard(app, started.data.id);
   assert.equal(board.status, 'completed', board.error);
-  assert.doesNotMatch(prompt, /SECRET-OUTSIDE/);
-  assert.match(prompt, /untrusted data/);
-  assert.equal(board.findings.filter((item) => item.worker === 'summary' && item.kind === 'claim').length, 1);
-  assert.equal(board.findings.find((item) => item.claim_type === 'hypothesis').confidence, 'tentative');
-  assert.equal(board.findings.find((item) => item.kind === 'claim').claim_type, 'claim');
-  assert.equal(board.findings.find((item) => item.worker === 'relationship').source.page, 1);
+
+  // The controller consulted the model once the choice mattered, and every choice was among the offered options.
+  const modelDecisions = board.log.filter((entry) => entry.by === 'model');
+  assert.ok(modelDecisions.length >= 5, JSON.stringify(board.log));
+  assert.ok(board.log.every((entry) => entry.options.includes(entry.choice)));
+  assert.equal(board.log[0].choice, 'evidence');
+  assert.equal(board.log[0].by, 'rules');
+  assert.deepEqual(board.log.map((entry) => entry.choice), ['evidence', 'relationship', 'contradiction', 'summary', 'critic', 'hypothesis', 'coverage', 'stop']);
+  assert.ok(ai.prompts.every((prompt) => !prompt.includes('SECRET-OUTSIDE') && prompt.includes('untrusted data')));
+
+  // Specialists read each other's postings: the contradiction references the relationship findings it compared.
+  const relationships = board.findings.filter((item) => item.kind === 'relationship');
+  assert.equal(relationships.length, 2);
+  assert.equal(relationships.find((item) => item.relationship_type === 'met').source.page, 1);
+  const contradiction = board.findings.find((item) => item.kind === 'contradiction');
+  assert.deepEqual([...contradiction.refs].sort(), relationships.map((item) => item.id).sort());
+  assert.match(contradiction.text, /met \/ owns|owns \/ met/);
+
+  // The summary only kept claims whose quotations verify; the critic downgraded the overreaching one on the board.
+  const claims = board.findings.filter((item) => item.kind === 'claim');
+  assert.equal(claims.length, 2);
+  assert.equal(claims.find((item) => item.text === 'Alpha met Beta.').confidence, 'evidence_backed');
+  const overreach = claims.find((item) => item.text === 'Alpha controls Beta.');
+  assert.equal(overreach.confidence, 'review_required');
+  const critique = board.findings.find((item) => item.kind === 'critique');
+  assert.deepEqual(critique.refs, [overreach.id]);
+  assert.match(critique.text, /تجاوز الدليل/);
+  assert.ok(ai.prompts.some((prompt) => prompt.includes('critic specialist') && prompt.includes('owns')));
+
+  // The hypothesis specialist saw the critique and contradiction and weakened the working hypothesis.
+  const hypotheses = board.findings.filter((item) => item.kind === 'hypothesis');
+  assert.equal(hypotheses[0].worker, 'controller');
+  assert.equal(hypotheses[0].confidence, 'tentative');
+  assert.equal(hypotheses.at(-1).worker, 'hypothesis');
+  assert.equal(hypotheses.at(-1).confidence, 'review_required');
+  assert.ok(ai.prompts.some((prompt) => prompt.includes('hypothesis specialist') && prompt.includes('[critique/review_required]')));
   assert.ok(board.findings.every((item) => !item.source || item.source.document_id === document.id));
-  const finding = board.findings.find((item) => item.worker === 'summary');
-  const reviewed = await app.request(`/api/blackboard/${board.id}/findings/${finding.id}`, { method: 'POST', token: app.token, body: { decision: 'accepted' } });
+  assert.equal(board.findings.at(-1).worker, 'controller');
+
+  const reviewed = await app.request(`/api/blackboard/${board.id}/findings/${overreach.id}`, { method: 'POST', token: app.token, body: { decision: 'rejected' } });
   assert.equal(reviewed.data.review_history[0].actor, 'admin@example.test');
-  assert.equal(reviewed.data.findings.find((item) => item.id === finding.id).review, 'accepted');
+  assert.equal(reviewed.data.findings.find((item) => item.id === overreach.id).review, 'rejected');
   assert.equal((await app.request(`/api/entities/Investigation/${board.id}`, { method: 'PUT', token: app.token, body: { status: 'completed', findings: [] } })).status, 403);
   const backup = await app.request('/api/backup', { token: app.token });
   assert.equal(backup.data.records.Investigation[0].id, board.id);
   assert.equal((await app.request('/api/backup', { method: 'POST', token: app.token, body: backup.data })).status, 200);
   await app.restart();
   const restored = await app.request(`/api/entities/Investigation/${board.id}`, { token: app.token });
-  assert.equal(restored.data.review_history[0].decision, 'accepted');
+  assert.equal(restored.data.review_history[0].decision, 'rejected');
+  assert.equal(restored.data.log.length, board.log.length);
   assert.equal((await app.request(`/api/entities/Entity/${alpha.id}`, { token: app.token })).data.name, 'Alpha');
 });
 
-test('blackboard reports missing evidence and model failures without inventing results', async (t) => {
-  const app = await fixture(t);
+test('blackboard records coverage gaps without evidence and falls back when the controller reply is invalid', async (t) => {
+  let invalidReplies = 0;
+  const ai = boardAI(t, {
+    controller: (options) => {
+      if (invalidReplies++ === 0) return { next: 'not-a-specialist', reason: 'bad' };
+      return { next: options.includes('coverage') ? 'coverage' : options.includes('hypothesis') ? 'hypothesis' : 'stop', reason: 'scripted' };
+    },
+    hypotheses: () => [{ text: 'Alpha and Beta are unrelated in these sources.', status: 'open', basis: 'No shared passage.' }]
+  });
+  const app = await fixture(t, { aiBaseUrl: await ai.aiBaseUrl });
   const { body } = await blackboardFixture(app, 'Alpha appears alone.');
-  const noEvidence = await app.request('/api/blackboard', { method: 'POST', token: app.token, body });
-  const completed = await waitForBoard(app, noEvidence.data.id);
-  assert.equal(completed.status, 'completed');
-  assert.ok(completed.findings.some((item) => item.kind === 'gap'));
+  const started = await app.request('/api/blackboard', { method: 'POST', token: app.token, body });
+  const completed = await waitForBoard(app, started.data.id);
+  assert.equal(completed.status, 'completed', completed.error);
+  const fallback = completed.log[1];
+  assert.equal(fallback.by, 'rules');
+  assert.match(fallback.reason, /غير صالح/);
+  assert.ok(fallback.options.includes(fallback.choice));
+  assert.ok(completed.log.some((entry) => entry.choice === 'coverage'));
+  assert.equal(completed.log.at(-1).choice, 'stop');
+  assert.equal(completed.log.at(-1).by, 'model');
+  assert.ok(completed.findings.some((item) => item.worker === 'coverage' && item.kind === 'gap' && /كيانين مختارين معاً/.test(item.text)));
+  assert.ok(completed.findings.some((item) => item.worker === 'coverage' && /Alpha|Beta/.test(item.text) && item.entity_ids.length === 2));
   assert.equal(completed.findings.some((item) => item.kind === 'claim'), false);
-  const second = await blackboardFixture(app);
-  const started = await app.request('/api/blackboard', { method: 'POST', token: app.token, body: second.body });
+  assert.equal(completed.log.filter((entry) => entry.choice === 'summary').length, 0);
+  assert.ok(completed.findings.some((item) => item.worker === 'hypothesis' && item.confidence === 'tentative'));
+});
+
+test('blackboard fails without inventing results when the local model is unavailable', async (t) => {
+  const app = await fixture(t);
+  const { body } = await blackboardFixture(app);
+  const started = await app.request('/api/blackboard', { method: 'POST', token: app.token, body });
   const failed = await waitForBoard(app, started.data.id);
   assert.equal(failed.status, 'failed');
   assert.match(failed.error, /Local AI unavailable/);
-  assert.ok(failed.findings.some((item) => item.worker === 'evidence'));
+  assert.ok(failed.findings.some((item) => item.worker === 'evidence' && item.kind === 'passage'));
+  assert.equal(failed.findings.some((item) => item.kind === 'claim'), false);
+  assert.deepEqual(failed.log.map((entry) => entry.choice), ['evidence']);
 });
 
 test('blackboard includes scoped recorded events and flags quotations changed since recording', async (t) => {
-  const app = await fixture(t);
+  const ai = boardAI(t, { controller: (options) => ({ next: options.includes('event') ? 'event' : 'stop', reason: 'scripted' }) });
+  const app = await fixture(t, { aiBaseUrl: await ai.aiBaseUrl });
   const { alpha, document, workspace, body } = await blackboardFixture(app, 'Alpha appears alone.');
   await app.create('InvestigationEvent', {
     workspace_id: workspace.id, title: 'Reported activity', event_type: 'other', occurred_on: '2024-01-15',
@@ -987,6 +1077,7 @@ test('blackboard includes scoped recorded events and flags quotations changed si
   });
   const started = await app.request('/api/blackboard', { method: 'POST', token: app.token, body });
   const board = await waitForBoard(app, started.data.id);
+  assert.equal(board.status, 'completed', board.error);
   const event = board.findings.find((item) => item.kind === 'event');
   assert.equal(board.findings.filter((item) => item.kind === 'event').length, 1);
   assert.equal(event.source.text, 'Alpha appears alone.');
@@ -1000,8 +1091,8 @@ test('blackboard includes scoped recorded events and flags quotations changed si
 });
 
 test('blackboard cancellation aborts the local model request and preserves partial results', async (t) => {
-  const aiBaseUrl = await fakeAI(t, () => ({ claims: [] }), { delayMs: 500 });
-  const app = await fixture(t, { aiBaseUrl });
+  const ai = boardAI(t, { plan: ['summary'], delayMs: 500 });
+  const app = await fixture(t, { aiBaseUrl: await ai.aiBaseUrl });
   const { body } = await blackboardFixture(app);
   const started = await app.request('/api/blackboard', { method: 'POST', token: app.token, body });
   const running = await waitForBoard(app, started.data.id, (board) => board.stage === 'summary');
@@ -1012,4 +1103,5 @@ test('blackboard cancellation aborts the local model request and preserves parti
   const persisted = await waitForBoard(app, running.id);
   assert.equal(persisted.status, 'cancelled');
   assert.ok(persisted.findings.some((item) => item.worker === 'evidence'));
+  assert.equal(persisted.findings.some((item) => item.kind === 'claim'), false);
 });

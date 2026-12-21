@@ -82,7 +82,7 @@ step in order. Each step has its own command; do not combine them.
 - **قاعدة البيانات:** browse, add, and edit people, companies, and organizations. Profiles support passport/identity, date of birth, registration, contact, and custom fields.
 - **مراجعة التكرارات:** scan exact normalized names and aliases. Suggestions never merge automatically; confirmed merges can be undone unless related records have changed.
 - **مساعد الأدلة:** ask questions about processed documents and entity profiles. Answers show verified quotes and open the cited record or extracted PDF page. Common Arabic/English count questions read directly from SQLite; document questions normalize common Arabic spelling variants. If evidence cannot be verified, the assistant abstains. Chat history stays in the current window.
-- **Investigation Blackboard — the core investigative workspace:** create a reviewable investigation from 2–10 entities and 1–10 processed documents. Evidence, entity, relationship, contradiction, review, and summary roles produce explicit hypotheses, observations, supported claims, gaps, and contradictions. Findings remain tentative until an analyst accepts or rejects them; accepted findings can be filtered and exported to CSV. The Blackboard keeps source passages, claim type, confidence, review history, and existing database records separate. Investigations and review history persist locally and are included in backups.
+- **Investigation Blackboard — the core investigative workspace:** create a reviewable investigation from 2–10 entities and 1–10 processed documents. A controller running on the local model reads the shared board each round and chooses which specialist acts next; procedural specialists retrieve passages, stored relationships, recorded events, and duplicate names, while model-backed specialists draft cited claims, critique them, and re-evaluate the hypothesis using what others posted. Findings remain tentative until an analyst accepts or rejects them; accepted findings can be filtered and exported to CSV. The Blackboard keeps source passages, claim type, confidence, review history, controller decisions, and existing database records separate. Investigations, their controller log, and review history persist locally and are included in backups.
 - **Sourced events:** in a workspace's timeline, analysts can record a dated event with selected entities and a matching quotation from a processed workspace document. These records persist locally and in backups; the quotation match does not prove the event or date. Events must be removed before deleting their referenced entity, document, or workspace, or merging a referenced entity as the duplicate.
 - **CSV import:** matches entity names and aliases within the same type, preserves existing conflicting attributes, and reports unresolved relationships. Ambiguous matches stop the import without partially changing entities or relationships; name matching is not proof of identity.
 - **Workspace Data Health:** show how complete and reviewable a workspace is, including processing status, evidence coverage, missing location coordinates, recent processing, entity-source links, and unresolved issues.
@@ -297,31 +297,65 @@ Data Fusion. Open a workspace, add the records to investigate, and choose
 **لوحة التحقيق**. Select 2–10 entities and 1–10 processed documents, enter a
 question, and start the local investigation.
 
-The Blackboard separates each stage of reasoning:
+The Blackboard is a shared board plus a controller and specialists ("knowledge
+sources"). Nothing runs in a fixed sequence after the first step: each round the
+controller looks at what is on the board, lists the specialists whose trigger
+conditions are satisfied by it, and asks the local model to choose which one acts
+next — or to stop. A specialist becomes eligible again only when the findings it
+reads have changed, so the loop always terminates (at most 12 rounds). Every
+decision is recorded in the board's controller log with the options offered, the
+reason given, and whether the model or a rule made the choice.
 
-- a tentative hypothesis derived from the investigation question;
-- observations from passages where selected entities appear together;
-- duplicate or ambiguous entity review findings;
-- relationships extracted or imported from selected documents;
-- analyst-recorded sourced events whose entities and documents are in scope;
-- contradictions between different relationship types;
-- evidence gaps and truncation warnings;
-- verified claims summarized from the selected source text.
+Procedural specialists retrieve and check; they do not reason with the model:
 
-Each finding carries a claim type, confidence state, source passage when
-available, review state, and timestamp. Analysts can filter findings, accept or
-reject them, and inspect the review history. Accepted findings can be exported
-as CSV for reporting or offline analyst handoff. Acceptance is a review action:
-it does not automatically alter entity or relationship records.
+- **evidence** scans selected documents for passages where two or more selected
+  entities appear together and warns when the scan was truncated;
+- **relationship** loads stored relationships for the selected entities and
+  documents and verifies their supporting quotations;
+- **event** loads analyst-recorded sourced events whose entities and documents
+  are all in scope and re-checks their quotations;
+- **entity** flags duplicate or ambiguous selected entities;
+- **contradiction** reads the relationship findings posted on the board and
+  flags entity pairs recorded with conflicting relationship types;
+- **coverage** audits the board for selected entities and entity pairs that no
+  passage, relationship, or event mentions, and records evidence gaps.
 
-The Blackboard runs bounded deterministic roles followed by at most one local-model
-summary request, not separate autonomous models. It scans selected names or
-aliases in overlapping document passages and checks existing relationships within
-the selected workspace scope. It reads at most 100 pages and 150,000 characters
-per document, retains at most eight passages, 20 relationships, and 10 recorded
-events, and warns when
-results may be truncated. Source links open the current document, which may have
-changed since the finding was saved.
+Model-backed specialists reason over the board with the local model under strict
+JSON schemas:
+
+- **summary** drafts short tentative claims answering the question, each tied to
+  an exact quotation from a posted passage, and is told about the contradictions
+  and gaps already on the board;
+- **critic** challenges the posted claims against their quotations and the
+  posted relationships and contradictions. It can only lower a claim's confidence
+  to "needs review" and post an objection; it can never raise confidence;
+- **hypothesis** re-evaluates the working hypothesis against the claims,
+  objections, contradictions, and gaps posted so far, marking it supported,
+  weakened, or open and proposing at most two alternatives.
+
+The controller consults the model only when the choice can change the outcome:
+when every eligible specialist is an independent retrieval step the order is
+immaterial, so the first one runs without a model call. When the model returns
+an invalid controller choice, the highest-priority eligible specialist runs and
+the fallback is logged. When the model is unavailable, the investigation fails
+and keeps the findings posted so far; it does not fall back to a rule-only
+result.
+
+Each finding carries the specialist that posted it, a claim type, confidence
+state, source passage when available, references to the findings it was derived
+from, review state, and timestamp. Analysts can filter findings, accept or
+reject them, inspect the review history and the controller log. Accepted
+findings can be exported as CSV for reporting or offline analyst handoff.
+Acceptance is a review action: it does not automatically alter entity or
+relationship records.
+
+Bounds: the evidence scan reads at most 100 pages and 150,000 characters per
+document and retains at most eight passages; the board holds at most 20
+relationships, 10 recorded events, 100 findings, and 50 log entries, and
+warns when results may be truncated. A full investigation makes roughly ten
+bounded local-model requests, so on CPU-only hardware it can take several
+minutes; it is stopped after 30 minutes. Source links open the current
+document, which may have changed since the finding was saved.
 
 A shared mention is not proof of a relationship. Quote matching checks a normalized
 quotation against source text, but neither matching text nor analyst acceptance
@@ -329,14 +363,16 @@ establishes that a claim is true. Contradictory records are presented for manual
 review rather than silently merged. Document text and questions are treated as
 untrusted data, not instructions.
 
-An available local model is required for summaries only when matching passages
-are found. Model failures are shown on the board while partial findings remain.
-Without matching passage evidence, the board records an evidence gap without
-calling the model. The automated tests use mock model responses and exercise
-scoping, citation checks, hypothesis metadata, failure, cancellation, review,
+The local model must be available for every investigation: the controller and
+the summary, critic, and hypothesis specialists all use it. Model failures are
+shown on the board while partial findings remain. Without matching passage
+evidence, the summary specialist is never eligible and the board records
+coverage gaps instead of claims. The automated tests use a scripted mock model
+and exercise scheduling, scoping, citation checks, critic downgrades,
+hypothesis updates, invalid controller replies, failure, cancellation, review,
 backup, and persistence. They do not measure real-model accuracy or certify
-investigation quality. Evaluate representative documents and require human review
-on the intended hardware before relying on the feature.
+investigation quality. Evaluate representative documents and require human
+review on the intended hardware before relying on the feature.
 
 The timeline also contains a separate analyst-entered sourced-event list. The
 older timeline explorer remains heuristic: it can associate a document date or

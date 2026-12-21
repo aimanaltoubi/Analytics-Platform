@@ -4,17 +4,21 @@ import { localClient } from '@/api/localClient';
 
 /** @type {Record<string, string>} */
 const stages = {
-  evidence: 'جمع الأدلة', entities: 'مراجعة الكيانات', relationships: 'مراجعة الروابط',
-  review: 'مراجعة الثغرات', summary: 'تلخيص الأدلة', completed: 'اكتمل', stopped: 'توقف', interrupted: 'انقطع'
+  controller: 'المنسق يقرر الخطوة التالية', evidence: 'مسح المقاطع', entity: 'مراجعة الكيانات', relationship: 'تحميل الروابط المسجلة',
+  event: 'تحميل الأحداث المسجلة', contradiction: 'فحص التناقضات', coverage: 'تدقيق التغطية', summary: 'صياغة الادعاءات',
+  critic: 'نقد الادعاءات', hypothesis: 'إعادة تقييم الفرضية', completed: 'اكتمل', stopped: 'توقف', interrupted: 'انقطع'
 };
 /** @type {Record<string, string>} */
 const statuses = { running: 'جارٍ التنفيذ', completed: 'مكتمل', failed: 'فشل', cancelled: 'ملغي', interrupted: 'انقطع' };
 /** @type {Record<string, string>} */
-const workers = { evidence: 'الأدلة', entity: 'الكيانات', relationship: 'الروابط', review: 'المراجعة', summary: 'الملخص' };
+const workers = {
+  controller: 'المنسق', evidence: 'المقاطع', entity: 'الكيانات', relationship: 'الروابط', event: 'الأحداث',
+  contradiction: 'التناقضات', coverage: 'التغطية', summary: 'الملخص (نموذج)', critic: 'الناقد (نموذج)', hypothesis: 'الفرضية (نموذج)'
+};
 /** @type {Record<string, string>} */
 const reviews = { pending: 'بانتظار المراجعة', accepted: 'مقبول', rejected: 'مرفوض' };
 /** @type {Record<string, string>} */
-const claimTypes = { hypothesis: 'فرضية', observation: 'ملاحظة', claim: 'ادعاء مدعوم', contradiction: 'تناقض', gap: 'ثغرة دليل' };
+const claimTypes = { hypothesis: 'فرضية', observation: 'ملاحظة', claim: 'ادعاء مدعوم', contradiction: 'تناقض', gap: 'ثغرة دليل', critique: 'اعتراض' };
 /** @type {Record<string, string>} */
 const confidences = { tentative: 'مؤقت', evidence_backed: 'مدعوم بالدليل', review_required: 'يحتاج مراجعة' };
 
@@ -106,7 +110,7 @@ export default function InvestigationBlackboard({ workspace, focusId }) {
     <div className="space-y-4">
       <form onSubmit={start} className="space-y-4 rounded-xl border border-border bg-card p-5">
         <h3 className="font-heading font-semibold">لوحة التحقيق المشتركة · Investigation Blackboard</h3>
-        <p className="text-sm text-muted-foreground">اختر ٢–١٠ كيانات و١–١٠ مستندات معالجة من مساحة العمل. تعمل الأدوار محلياً؛ لا تُعدّل السجلات تلقائياً.</p>
+        <p className="text-sm text-muted-foreground">اختر ٢–١٠ كيانات و١–١٠ مستندات معالجة من مساحة العمل. يقرر منسق يعمل بالنموذج المحلي أي مختص يعمل تالياً بناءً على ما دُوِّن على اللوحة؛ لا تُعدّل السجلات تلقائياً.</p>
         <label className="block text-sm">سؤال التحقيق
           <textarea value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1500} rows={2} className="mt-1 w-full rounded-md border border-input bg-background p-2" required />
         </label>
@@ -152,6 +156,7 @@ export default function InvestigationBlackboard({ workspace, focusId }) {
               <option value="contradiction">التناقضات</option>
               <option value="claim">الادعاءات المدعومة</option>
               <option value="gap">ثغرات الأدلة</option>
+              <option value="critique">الاعتراضات</option>
             </select>
           </label>
           <button type="button" disabled={!board.findings.some((/** @type {any} */ item) => item.review === 'accepted')} onClick={exportAccepted} className="rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-50">تصدير المقبول CSV</button>
@@ -172,6 +177,12 @@ export default function InvestigationBlackboard({ workspace, focusId }) {
           </div>
         </article>)}
         {!board.findings.length && <p className="text-sm text-muted-foreground">لا توجد نتائج بعد.</p>}
+        {(board.log || []).length > 0 && <details><summary className="cursor-pointer text-sm">سجل المنسق ({board.log.length} جولة)</summary>
+          <ol className="mt-2 space-y-1 text-xs text-muted-foreground">{board.log.map((/** @type {any} */ entry) => <li key={entry.round}>
+            جولة {entry.round} · {workers[entry.choice] || (entry.choice === 'stop' ? 'إنهاء' : entry.choice)} · {entry.by === 'model' ? 'قرار النموذج' : 'قاعدة'} · {entry.reason}
+            <span className="block">الخيارات المتاحة: {entry.options.map((/** @type {string} */ option) => workers[option] || (option === 'stop' ? 'إنهاء' : option)).join('، ')}</span>
+          </li>)}</ol>
+        </details>}
         {board.review_history.length > 0 && <details><summary className="cursor-pointer text-sm">سجل المراجعة ({board.review_history.length})</summary>
           <ul className="mt-2 space-y-1 text-xs text-muted-foreground">{board.review_history.map((/** @type {any} */ entry, /** @type {number} */ index) => <li key={`${entry.finding_id}-${index}`}>{entry.actor} · {reviews[entry.decision]} · {new Date(entry.date).toLocaleString()} · {board.findings.find((/** @type {any} */ item) => item.id === entry.finding_id)?.text}</li>)}</ul>
         </details>}
